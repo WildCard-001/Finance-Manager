@@ -1,7 +1,7 @@
 /* Finance Manager Local service worker: keeps this version available offline and picks up new versions automatically.
    When you change the app: raise "version" in version.json AND APP_VERSION in index.html (same number),
    and raise VERSION below. */
-var VERSION = 'fml-v5';
+var VERSION = 'fml-v6';
 var FILES = ['./', 'index.html', 'manifest.json', '../xlsx.full.min.js', '../icon-192.png', '../icon-512.png', '../apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {
@@ -24,12 +24,13 @@ self.addEventListener('fetch', function (e) {
   /* version.json: always ask the network, never cache (it's how the app learns about updates). */
   if (/version\.json$/.test(path)) { e.respondWith(fetch(req, { cache: 'no-store' })); return; }
 
-  /* The app page and sw: network first when online (so you always get the newest version),
+  /* The app page: network first when online, with a unique address each time so GitHub's cache
+     can't hand back an old copy right after an update,
      the saved copy when offline or the network is too slow. */
   var isPage = req.mode === 'navigate' || /\/$|index\.html$/.test(path);
   if (isPage) {
     e.respondWith(caches.open(VERSION).then(function (c) {
-      return Promise.race([fetch(req, { cache: 'no-cache' }), timeout(4000)]).then(function (res) {
+      return Promise.race([fetch(new URL('index.html', self.registration.scope).href + '?fresh=' + Date.now(), { cache: 'no-store' }), timeout(4000)]).then(function (res) {
         if (res && res.ok) c.put('index.html', res.clone());
         return res;
       }).catch(function () {
