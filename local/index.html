@@ -114,13 +114,14 @@ input.pill{width:auto;border-radius:999px;padding:6px 14px;font-size:14px;backgr
 
 /* ---------- local storage ---------- */
 var LSK='fml-state-v1';
-function blank(){return{v:2,currency:'Rs',cfgU:0,friends:[],trackers:[],txns:[],dead:{},updatedAt:0};}
+function blank(){return{v:2,currency:'Rs',cfgU:0,friends:[],trackers:[],txns:[],accounts:[],dead:{},updatedAt:0};}
 function uid(){return Math.random().toString(36).slice(2,9).replace(/[^a-z0-9]/g,'x');}
 function migrate(d){
   if(!d||!d.v)return blank();
   if(!Array.isArray(d.trackers))d.trackers=[];
   if(!Array.isArray(d.friends))d.friends=[];
   if(!Array.isArray(d.txns))d.txns=[];
+  if(!Array.isArray(d.accounts))d.accounts=[];
   if(!d.dead||typeof d.dead!=='object')d.dead={};
   if(d.currency==null)d.currency='Rs';
   var loose=d.txns.filter(function(t){return !t.tracker;});
@@ -137,11 +138,12 @@ function lsWrite(){bump();try{localStorage.setItem(LSK,JSON.stringify(S));}catch
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();}catch(e){}
 
 /* ---------- change tracking: every record carries u = last edit time ---------- */
-/* keys: f_<id> friend, t_<id> tracker, x_<id> transaction, c_cfg settings */
+/* keys: f_<id> friend, t_<id> tracker, x_<id> transaction, a_<id> payment method, c_cfg settings */
 function recMap(){var m={};
   S.friends.forEach(function(f){m['f_'+f.id]=f;});
   S.trackers.forEach(function(t){m['t_'+t.id]=t;});
   S.txns.forEach(function(x){m['x_'+x.id]=x;});
+  (S.accounts||[]).forEach(function(a){m['a_'+a.id]=a;});
   m.c_cfg={currency:S.currency,u:S.cfgU};return m;}
 function bare(r){var o={};for(var k in r)if(k!=='u')o[k]=r[k];return JSON.stringify(o);}
 function getU(k,r){return k==='c_cfg'?(S.cfgU||0):(r.u||0);}
@@ -258,7 +260,7 @@ function parseHash(){var h=(location.hash||'').slice(1),m;P={};
   else if((m=/^edit-([a-z0-9]+)$/.exec(h))&&txById(m[1])){view='edit';P.x=m[1];P.t=txById(m[1]).tracker;}
   else if((m=/^tf-([a-z0-9]+)-([a-z0-9]+)$/.exec(h))&&tracker(m[1])&&friend(m[2])){view='tfriend';P.t=m[1];P.f=m[2];}
   else if((m=/^f-([a-z0-9]+)$/.exec(h))&&friend(m[1])){view='friend';P.f=m[1];}
-  else if(h==='friends'||h==='settings'||h==='me')view=h;
+  else if(h==='friends'||h==='settings'||h==='me'||h==='money')view=h;
   else view='home';}
 function go(h){if(location.hash==='#'+h){enter();render();}else location.hash=h;}
 window.addEventListener('hashchange',function(){enter();render();try{window.scrollTo(0,0);}catch(e){}});
@@ -272,7 +274,7 @@ function softRender(){
   var y=window.scrollY;enter();render();window.scrollTo(0,y);}
 function newDraft(tid){return{id:null,tracker:tid,desc:'',amount:'',date:today(),payer:'me',sel:['me'],mode:'equal',vals:{},fixed:{},q:'',more:false,settled:{},cat:''};}
 function fromTxn(t){var v={};for(var k in t.split.parts)v[k]=t.split.mode==='amounts'?cStr(t.split.parts[k]):t.split.mode==='shares'?String(t.split.parts[k]):'';
-  return{id:t.id,tracker:t.tracker,desc:t.desc,amount:cStr(t.amount),date:t.date,payer:t.payer,sel:Object.keys(t.split.parts),mode:t.split.mode,vals:v,fixed:t.split.mode==='amounts'?inferFixed(t.split.parts):{},q:'',more:false,settled:JSON.parse(JSON.stringify(t.settled||{})),cat:t.cat||''};}
+  return{via:t.via||(t.payer==='me'?'':null),id:t.id,tracker:t.tracker,desc:t.desc,amount:cStr(t.amount),date:t.date,payer:t.payer,sel:Object.keys(t.split.parts),mode:t.split.mode,vals:v,fixed:t.split.mode==='amounts'?inferFixed(t.split.parts):{},q:'',more:false,settled:JSON.parse(JSON.stringify(t.settled||{})),cat:t.cat||''};}
 function saveDraft(){try{sessionStorage.setItem('fml-draft',JSON.stringify(draft));}catch(e){}}
 function loadDraft(){try{return JSON.parse(sessionStorage.getItem('fml-draft')||'null');}catch(e){return null;}}
 function clearDraft(){draft=null;try{sessionStorage.removeItem('fml-draft');}catch(e){}}
@@ -285,7 +287,7 @@ function render(){
   root.className=formView?'wide':'';
   var h='<header><h1>Finance Manager <small style="font-weight:500;color:var(--mute);font-size:13px">Local</small></h1><span class="hr"><button id="status" class="'+si[1]+'" data-act="go" data-h="settings">'+esc(si[0])+'</button><button class="icon" data-act="theme" title="Dark mode" aria-label="Switch dark mode">'+(isDark()?'☀️':'🌙')+'</button></span></header>';
   if(typeof updReady!=='undefined'&&updReady)h+='<div class="card" style="display:flex;align-items:center;gap:10px;margin-bottom:12px;border-color:var(--acc)"><span class="grow"><b>Update ready</b><span class="s" style="display:block">It installs when you finish this screen.</span></span><button class="btn pri sm" data-act="doupdate">Update now</button></div>';
-  h+=({home:vHome,tracker:vTracker,add:vForm,edit:vForm,friends:vFriends,friend:vFriend,me:vMe,tfriend:vTFriend,settings:vSettings}[view]||vHome)();
+  h+=({home:vHome,tracker:vTracker,add:vForm,edit:vForm,friends:vFriends,friend:vFriend,me:vMe,money:vMoney,tfriend:vTFriend,settings:vSettings}[view]||vHome)();
   var cur=(view==='friends'||view==='friend')?'friends':view==='settings'?'settings':view==='me'?'me':'home';
   var tabs=[['home','▤','Trackers'],['me','◔','My spending'],['friends','☺','Friends'],['settings','⚙','Settings']];
   if(!formView)h+='<nav><div class="in">'+tabs.map(function(t){return '<a href="#'+t[0]+'" class="'+(cur===t[0]?'on':'')+'"><span class="i">'+t[1]+'</span>'+t[2]+'</a>';}).join('')+'</div></nav>';
@@ -306,6 +308,7 @@ function trackerRow(tr){
 function vHome(){
   var tt=totals(null),act=S.trackers.filter(function(t){return !t.archived;}),arc=S.trackers.filter(function(t){return t.archived;});
   var h='<div class="stats"><div class="card stat"><div class="l">Owed to you · all trackers</div><div class="v pos">'+fmt(tt.owed)+'</div></div><div class="card stat"><div class="l">You owe · all trackers</div><div class="v neg">'+fmt(tt.owe)+'</div></div></div>';
+  h+='<div style="margin-top:12px">'+moneyCard()+'</div>';
   h+='<h2>Your trackers</h2>';
   var lk={};act.forEach(function(tr){var l=lastTx(tr.id);lk[tr.id]=l?(l.date+String(l.ts||0)):String(tr.ts||0);});
   act.sort(function(a,b){return lk[b.id]<lk[a.id]?-1:1;});
@@ -341,13 +344,13 @@ function vTracker(){
 function txRow(t,showTracker){
   var tg=showTracker&&tracker(t.tracker)?'<span class="tag">'+esc(tracker(t.tracker).name)+'</span>':'';
   if(t.type==='payment'){var n=nameOf(t.friend);
-    return '<button class="row" data-act="opent" data-id="'+t.id+'"><span class="av">⇄</span><span class="grow"><span class="t">'+esc(t.dir==='in'?n+' paid you':'You paid '+n)+'</span><span class="s">'+tg+dfmt(t.date)+(t.note?' · '+esc(t.note):'')+'</span></span><span class="amt">'+fmt(t.amount)+'</span></button>';}
+    return '<button class="row" data-act="opent" data-id="'+t.id+'"><span class="av">⇄</span><span class="grow"><span class="t">'+esc(t.dir==='in'?n+' paid you':'You paid '+n)+'</span><span class="s">'+tg+dfmt(t.date)+(t.via&&viaName(t.via)?' · '+esc(viaName(t.via)):'')+(t.note?' · '+esc(t.note):'')+'</span></span><span class="amt">'+fmt(t.amount)+'</span></button>';}
   var ppl=Object.keys(t.split.parts).length,ds=debtors(t),np=ds.filter(function(d){return d.paid;}).length;
   var st=!ds.length?'':np===ds.length?' · <span class="pos">✓ all paid back</span>':np?' · '+np+' of '+ds.length+' paid back':'';
   return '<button class="row" data-act="opent" data-id="'+t.id+'"><span class="av sq">'+(t.cat&&CAT[t.cat]?CAT[t.cat][0]:initial(t.desc||'E'))+'</span><span class="grow"><span class="t">'+esc(t.desc||'Expense')+'</span><span class="s">'+tg+dfmt(t.date)+' · '+esc(nameOf(t.payer))+' paid · '+ppl+' '+(ppl===1?'person':'people')+st+'</span></span><span class="amt">'+fmt(t.amount)+'</span></button>';
 }
 function vForm(){
-  if(!draft||!tracker(draft.tracker)){enter();if(!draft||(view!=='add'&&view!=='edit'))return ({tracker:vTracker,friends:vFriends,friend:vFriend,me:vMe,tfriend:vTFriend,settings:vSettings}[view]||vHome)();}
+  if(!draft||!tracker(draft.tracker)){enter();if(!draft||(view!=='add'&&view!=='edit'))return ({tracker:vTracker,friends:vFriends,friend:vFriend,me:vMe,money:vMoney,tfriend:vTFriend,settings:vSettings}[view]||vHome)();}
   draft.q='';var tr=tracker(draft.tracker);
   var h='<div class="ftop"><span class="side"><button class="tlink" data-act="go" data-h="ta-'+tr.id+'">‹ '+esc(tr.name)+'</button></span><h3>'+(draft.id?'Edit expense':'New expense')+'</h3><span class="side r">'+(draft.id?'<button class="tlink danger" data-act="deltx" data-id="'+draft.id+'">Delete</button>':'')+'</span></div>';
   h+='<div class="fgrid"><div>';
@@ -355,7 +358,7 @@ function vForm(){
   h+='<input class="plain" data-f="desc" placeholder="What was it for?" value="'+esc(draft.desc)+'" maxlength="80" aria-label="Description">';
   h+='<div class="meta"><input type="date" class="pill" data-f="date" value="'+esc(draft.date)+'" aria-label="Date"></div></div>';
   h+='<div class="sec"><div class="sl">Category</div><div class="chips scroll" id="catchips">'+catChips()+'</div></div>';
-  h+='<div class="sec"><div class="card"><div class="sl">Paid by</div><div class="chips scroll" id="payerpick">'+payerChips()+'</div>';
+  h+='<div class="sec"><div class="card"><div class="sl">Paid by</div><div class="chips scroll" id="payerpick">'+payerChips()+'</div><div id="viapick">'+viaPick()+'</div>';
   h+='<div class="hr-line"></div><div class="sl">Split with</div><div id="splitpick">'+splitChips()+'</div></div></div>';
   h+='</div><div>';
   h+='<div class="sec"><div class="card" id="splitbox">'+splitbox()+'</div></div>';
@@ -467,7 +470,7 @@ function remCard(text){return '<h2>Send a reminder</h2><div class="card"><div cl
 function hero(f,bal,sub){return '<div class="card hero" style="margin-top:10px"><div class="av" style="width:48px;height:48px;font-size:19px;margin:0 auto 8px">'+initial(f.name)+'</div><span class="t" style="font-size:18px">'+esc(f.name)+'</span>'+
   '<div class="s" style="margin-top:6px">'+balTxt(bal)+(sub?' · '+esc(sub):'')+'</div><div class="v '+(bal>0?'pos':bal<0?'neg':'')+'">'+fmt(bal)+'</div>';}
 function histRow(t,fid,showTracker){var e=effect(t,fid),sub,tg=showTracker&&tracker(t.tracker)?'<span class="tag">'+esc(tracker(t.tracker).name)+'</span>':'';
-  if(t.type==='payment')sub=(t.dir==='in'?'Paid you back':'You paid them')+(t.note?' · '+esc(t.note):'');
+  if(t.type==='payment')sub=(t.dir==='in'?'Paid you back':'You paid them')+(t.via&&viaName(t.via)?' · '+esc(viaName(t.via)):'')+(t.note?' · '+esc(t.note):'');
   else{var sh=shares(t)[fid]||0;sub=(t.payer===fid?'Paid '+fmt(t.amount)+' · ':'')+(fid in t.split.parts?'share '+fmt(sh):'not in split')+(t.settled&&t.settled[fid]&&rawEffect(t,fid)?' · <span class="pos">✓ paid back</span>':'');}
   return '<button class="row" data-act="opent" data-id="'+t.id+'"><span class="grow"><span class="t">'+esc(t.type==='payment'?'Payment':(t.desc||'Expense'))+'</span><span class="s">'+tg+dfmt(t.date)+' · '+sub+'</span></span><span class="amt '+(e>0?'pos':e<0?'neg':'')+'">'+(e>0?'+':e<0?'−':'')+num(e)+'</span></button>';}
 function vFriend(){
@@ -491,7 +494,8 @@ function vTFriend(){
   if(payForm&&!payForm.modal){
     h+='<h2>Record payment</h2><div class="card"><div class="seg"><button class="'+(payForm.dir==='in'?'on':'')+'" data-act="pdir" data-d="in">'+esc(f.name)+' paid me</button><button class="'+(payForm.dir==='out'?'on':'')+'" data-act="pdir" data-d="out">I paid '+esc(f.name)+'</button></div>';
     h+='<div class="two"><div><label class="f">Amount</label><input data-f="pamount" inputmode="decimal" value="'+esc(payForm.amount)+'"></div><div><label class="f">Date</label><input type="date" data-f="pdate" value="'+esc(payForm.date)+'"></div></div>';
-    h+='<label class="f">Note (optional)</label><input data-f="pnote" placeholder="e.g. cash, JazzCash" value="'+esc(payForm.note)+'">';
+    h+='<label class="f">'+(payForm.dir==='in'?'Received in':'Paid from')+'</label><div class="chips scroll">'+viaChips(payForm.via,'ivia')+'</div>';
+    h+='<label class="f">Note (optional)</label><input data-f="pnote" placeholder="Optional" value="'+esc(payForm.note)+'">';
     h+='<div class="btns"><button class="btn" data-act="pcancel">Cancel</button><button class="btn pri" data-act="psave">Save payment</button></div></div>';
   }
   h+=remCard(reminderT(f,tr.id));
@@ -595,16 +599,16 @@ function buildWorkbook(X,tid){
   sum.push([]);sum.push(['Balance = their share − what they paid − what they paid you back + what you paid them. Positive means they owe you. Paid back includes expenses marked as paid back.']);
   var ws1=X.utils.aoa_to_sheet(sum,{cellDates:true});ws1['!cols']=[{wch:22},{wch:15},{wch:13},{wch:14},{wch:14},{wch:13},{wch:10}];
   var cols=[{id:'me',name:'You'}].concat(people.map(function(f){return{id:f.id,name:f.name};}));
-  var ex=[['Date','Description','Category','Paid by','Amount','Split'].concat(cols.map(function(c){return c.name+' share';})).concat(['Paid back','Not paid back yet'])];
+  var ex=[['Date','Description','Category','Paid by','Amount','Split'].concat(cols.map(function(c){return c.name+' share';})).concat(['Paid back','Not paid back yet','Paid with'])];
   var who=function(d){return d.e>0?nameOf(d.id):'You → '+nameOf(d.id);};
   exp.forEach(function(t){var sh=shares(t),ds=debtors(t);ex.push([D(t.date),t.desc||'Expense',catName(t.cat),nameOf(t.payer),M(t.amount),{equal:'Equally',amounts:'By amount',shares:'By shares'}[t.split.mode]].concat(cols.map(function(c){return c.id in sh?M(sh[c.id]):'';}))
-    .concat([ds.filter(function(d){return d.paid;}).map(who).join(', ')||'—',ds.filter(function(d){return !d.paid;}).map(who).join(', ')||(ds.length?'All paid back':'—')]));});
+    .concat([ds.filter(function(d){return d.paid;}).map(who).join(', ')||'—',ds.filter(function(d){return !d.paid;}).map(who).join(', ')||(ds.length?'All paid back':'—'),t.payer==='me'?viaName(t.via):'']));});
   if(exp.length){var last=ex.length,tot=['Total','','','',{t:'n',v:M(exp.reduce(function(a,t){return a+t.amount;},0)),f:'SUM(E2:E'+last+')'},''];
     cols.forEach(function(c,i){var L=X.utils.encode_col(6+i),cs=exp.reduce(function(a,t){return a+(shares(t)[c.id]||0);},0);tot.push({t:'n',v:M(cs),f:'SUM('+L+'2:'+L+last+')'});});ex.push(tot);}
-  var ws2=X.utils.aoa_to_sheet(ex,{cellDates:true});ws2['!cols']=[{wch:12},{wch:28},{wch:14},{wch:14},{wch:11},{wch:11}].concat(cols.map(function(){return{wch:13};})).concat([{wch:22},{wch:24}]);
-  var pa=[['Date','Friend','Direction','Amount','Note']];
-  pay.forEach(function(t){pa.push([D(t.date),nameOf(t.friend),t.dir==='in'?'Paid you':'You paid them',M(t.amount),t.note||'']);});
-  var ws3=X.utils.aoa_to_sheet(pa,{cellDates:true});ws3['!cols']=[{wch:12},{wch:18},{wch:15},{wch:11},{wch:24}];
+  var ws2=X.utils.aoa_to_sheet(ex,{cellDates:true});ws2['!cols']=[{wch:12},{wch:28},{wch:14},{wch:14},{wch:11},{wch:11}].concat(cols.map(function(){return{wch:13};})).concat([{wch:22},{wch:24},{wch:12}]);
+  var pa=[['Date','Friend','Direction','Amount','Method','Note']];
+  pay.forEach(function(t){pa.push([D(t.date),nameOf(t.friend),t.dir==='in'?'Paid you':'You paid them',M(t.amount),viaName(t.via)||'',t.note||'']);});
+  var ws3=X.utils.aoa_to_sheet(pa,{cellDates:true});ws3['!cols']=[{wch:12},{wch:18},{wch:15},{wch:11},{wch:14},{wch:24}];
   [ws1,ws2,ws3].forEach(function(ws){for(var k in ws){if(k[0]==='!')continue;var c=ws[k];if(c.t==='n')c.z='#,##0.00';if(c.t==='d')c.z='dd mmm yyyy';}});
   X.utils.book_append_sheet(wb,ws1,'Summary');X.utils.book_append_sheet(wb,ws2,'Expenses');X.utils.book_append_sheet(wb,ws3,'Payments');
   return wb;
@@ -659,14 +663,15 @@ function planHtml(){var p=payForm;if(!p||p.editId||p.scope!=='all')return '';var
   return h;}
 function refreshPlan(){var el=document.getElementById('payplan');if(el)el.innerHTML=planHtml();}
 /* the payment dialog: settle up (prefilled, editable) or edit a saved payment */
-function openPay(p,title,ok){payForm=p;p.modal=true;modal={title:title,pay:true,bodyFn:payBody,ok:ok,fn:savePay};render();}
+function openPay(p,title,ok){payForm=p;p.modal=true;if(p.via==null)p.via=lastVia();modal={title:title,pay:true,bodyFn:payBody,ok:ok,fn:savePay};render();}
 function payBody(){var p=payForm;if(!p)return '';var f=friend(p.fid);if(!f)return '';
   var trs=latestTrackers(),cur=tracker(p.tid);if(cur&&trs.indexOf(cur)<0)trs.push(cur);
   var all=balances(null)[p.fid]||0,inT=balances(p.tid)[p.fid]||0;
   var h='<div class="seg"><button class="'+(p.dir==='in'?'on':'')+'" data-act="pdir" data-d="in">'+esc(f.name)+' paid me</button><button class="'+(p.dir==='out'?'on':'')+'" data-act="pdir" data-d="out">I paid '+esc(f.name)+'</button></div>';
   h+='<div class="two"><div><label class="f">Amount</label><input data-f="pamount" inputmode="decimal" value="'+esc(p.amount)+'"></div><div><label class="f">Date</label><input type="date" data-f="pdate" value="'+esc(p.date)+'"></div></div>';
   h+='<label class="f">'+(p.scope==='all'&&!p.editId?'Anything left over goes to':'Recorded in tracker')+'</label><div class="chips scroll">'+trs.map(function(t){return '<button class="chip'+(t.id===p.tid?' on':'')+'" data-act="ptr" data-id="'+t.id+'">'+esc(t.name)+'</button>';}).join('')+'</div>';
-  h+='<label class="f">Note (optional)</label><input data-f="pnote" placeholder="e.g. cash, JazzCash" value="'+esc(p.note)+'">';
+  h+='<label class="f">'+(p.dir==='in'?'Received in':'Paid from')+'</label><div class="chips scroll">'+viaChips(p.via,'pvia')+'</div>';
+  h+='<label class="f">Note (optional)</label><input data-f="pnote" placeholder="Optional" value="'+esc(p.note)+'">';
   if(p.scope==='all'&&!p.editId)h+='<div id="payplan">'+planHtml()+'</div>';
   if(!p.editId)h+='<div class="note">'+(p.scope==='all'?'Overall, ':'In '+esc((cur||{}).name||'this tracker')+', ')+esc(f.name)+' '+((p.scope==='all'?all:inT)>0?'owes you '+fmt(p.scope==='all'?all:inT):(p.scope==='all'?all:inT)<0?'is owed '+fmt(p.scope==='all'?all:inT):'is settled')+'. '+(p.scope==='all'?'Older trackers are settled first; a smaller amount pays off the oldest debts, anything extra goes to the tracker above.':'Change the amount for a part payment.')+'</div>';
   else h+='<div class="btns"><button class="btn sm danger" data-act="pdel">Delete payment</button></div>';
@@ -674,13 +679,66 @@ function payBody(){var p=payForm;if(!p)return '';var f=friend(p.fid);if(!f)retur
 function savePay(){var p=payForm,amt=toC(p.amount);
   if(!(amt>0)){toast('Enter an amount.');return false;}
   if(!tracker(p.tid)){toast('Pick a tracker.');return false;}
-  if(p.editId){var t=txById(p.editId);if(t){t.dir=p.dir;t.amount=amt;t.date=p.date||today();t.note=(p.note||'').trim();t.tracker=p.tid;}}
+  rememberVia(p.via);
+  if(p.editId){var t=txById(p.editId);if(t){t.dir=p.dir;t.amount=amt;t.date=p.date||today();t.note=(p.note||'').trim();t.tracker=p.tid;if(p.via)t.via=p.via;else delete t.via;}}
   else if(p.scope==='all'){var plan=planPay(p);if(!plan.length){toast('Enter an amount.');return false;}
-    plan.forEach(function(x){payment(p.fid,x.tid,x.dir,x.amount,p.date,((p.note||'').trim()+(x.dir!==p.dir?((p.note||'').trim()?' · ':'')+'balanced against other trackers':'')));});
+    plan.forEach(function(x){payment(p.fid,x.tid,x.dir,x.amount,p.date,((p.note||'').trim()+(x.dir!==p.dir?((p.note||'').trim()?' · ':'')+'balanced against other trackers':'')),p.via);});
     payForm=null;commit();toast(plan.length>1?'Payment saved across '+plan.length+' trackers':'Payment saved');return;}
-  else payment(p.fid,p.tid,p.dir,amt,p.date,(p.note||'').trim());
+  else payment(p.fid,p.tid,p.dir,amt,p.date,(p.note||'').trim(),p.via);
   payForm=null;commit();toast(p.editId?'Payment updated':'Payment saved');}
-function payment(fid,tid,dir,amount,date,note){S.txns.push({id:uid(),type:'payment',tracker:tid,friend:fid,dir:dir,amount:amount,date:date||today(),ts:Date.now(),note:note||''});}
+function payment(fid,tid,dir,amount,date,note,via){var t={id:uid(),type:'payment',tracker:tid,friend:fid,dir:dir,amount:amount,date:date||today(),ts:Date.now(),note:note||''};if(via)t.via=via;S.txns.push(t);}
+/* ---------- payment methods and "Your money" ----------
+   Cash is built in (a record is only stored once you set its amount); others are added by the owner.
+   Balance = the amount you set + money in − money out recorded after you set it. */
+var VIAK=LSK.replace('state-v1','lastvia');
+function accounts(){var list=(S.accounts||[]).slice(),has={};list.forEach(function(a){has[a.id]=1;});
+  if(!has.cash)list.unshift({id:'cash',name:'Cash',virtual:true});
+  return list.sort(function(a,b){return a.id==='cash'?-1:b.id==='cash'?1:(a.ts||0)-(b.ts||0);});}
+function account(id){var l=accounts();for(var i=0;i<l.length;i++)if(l[i].id===id)return l[i];return null;}
+function viaName(id){var a=id&&account(id);return a?a.name:'';}
+function lastVia(){var v='cash';try{v=localStorage.getItem(VIAK)||'cash';}catch(e){}return account(v)?v:'cash';}
+function rememberVia(v){try{if(v)localStorage.setItem(VIAK,v);}catch(e){}}
+/* money moved by a transaction, from your point of view: + in, − out */
+function moneyMove(t){if(!t.via)return 0;
+  if(t.type==='payment')return t.dir==='in'?t.amount:-t.amount;
+  if(t.type==='expense'&&t.payer==='me')return -t.amount;return 0;}
+function accountMoves(id){var a=account(id);return S.txns.filter(function(t){return t.via===id&&moneyMove(t)&&(!a||!a.baseAt||(t.ts||0)>a.baseAt);});}
+function accBalance(id){var a=account(id);if(!a||a.base==null)return null;return accountMoves(id).reduce(function(s,t){return s+moneyMove(t);},a.base);}
+function moneyTotal(){var tot=0,any=false;accounts().forEach(function(a){var b=accBalance(a.id);if(b!=null){tot+=b;any=true;}});return any?tot:null;}
+function viaChips(sel,act){return accounts().map(function(a){return '<button class="chip'+(a.id===sel?' on':'')+'" data-act="'+act+'" data-id="'+a.id+'">'+esc(a.name)+'</button>';}).join('')+'<button class="chip add" data-act="addacct" data-for="'+act+'">+ New</button>';}
+function moneyCard(){var tot=moneyTotal();
+  var h='<button class="card row" data-act="go" data-h="money" style="margin-bottom:4px;border:1px solid var(--line);border-radius:var(--r)"><span class="av sq">₨</span><span class="grow"><span class="t">Your money</span><span class="s">'+
+    accounts().map(function(a){var b=accBalance(a.id);return esc(a.name)+(b==null?' —':' '+(b<0?'−':'')+num(b));}).join(' · ')+'</span></span><span class="amt">'+(tot==null?'<span class="s">Set up ›</span>':(tot<0?'−':'')+fmt(tot))+'</span></button>';
+  return h;}
+function vMoney(){
+  var h='<button class="back" data-act="go" data-h="home">‹ Trackers</button><div class="title"><h3>Your money</h3></div>';
+  var tot=moneyTotal();
+  h+='<div class="card hero"><div class="s">Total you have</div><div class="v">'+(tot==null?'—':(tot<0?'−':'')+fmt(tot))+'</div><div class="s" style="margin-top:6px">Payments and your own expenses update these as you record them.</div></div>';
+  h+='<h2>Where it is</h2><div class="list">'+accounts().map(function(a){var b=accBalance(a.id);
+    return '<button class="row" data-act="editacct" data-id="'+a.id+'"><span class="av sq">'+initial(a.name)+'</span><span class="grow"><span class="t">'+esc(a.name)+'</span><span class="s">'+(b==null?'Amount not set — tap to enter it':'Set to '+fmt(a.base)+' on '+dfmt(new Date(a.baseAt).toISOString().slice(0,10))+(function(n){return ' · '+n+' change'+(n===1?'':'s')+' since';})(accountMoves(a.id).length))+'</span></span><span class="amt">'+(b==null?'—':(b<0?'−':'')+fmt(b))+'</span></button>';}).join('')+'</div>';
+  h+='<div class="btns"><button class="btn pri full" data-act="addacct" data-for="">+ Add a payment method</button></div><div class="note">For example JazzCash, Easypaisa or a bank account. Tap one to change its name or the amount in it.</div>';
+  var mv=chron(null).filter(function(t){return t.via&&moneyMove(t);}).reverse();
+  h+='<h2>Money in and out</h2>';
+  if(!mv.length)h+='<div class="card empty">Payments and expenses you pay yourself appear here once they have a method.</div>';
+  else h+=capped(mv,function(t){var m=moneyMove(t),tr=tracker(t.tracker),
+      what=t.type==='payment'?(t.dir==='in'?nameOf(t.friend)+' paid you':'You paid '+nameOf(t.friend)):(t.desc||'Expense');
+    return '<button class="row" data-act="opent" data-id="'+t.id+'"><span class="grow"><span class="t">'+esc(what)+'</span><span class="s">'+esc(viaName(t.via))+' · '+dfmt(t.date)+(tr?' · '+esc(tr.name):'')+'</span></span><span class="amt '+(m>0?'pos':'neg')+'">'+(m>0?'+':'−')+num(m)+'</span></button>';});
+  return h;}
+function acctForm(a){return '<label class="f" style="margin-top:0">Name</label><input id="m-in" value="'+esc(a?a.name:'')+'" placeholder="e.g. JazzCash, Easypaisa, Meezan Bank" maxlength="30">'+
+  '<label class="f">Amount in it now ('+esc(S.currency||'')+')</label><input id="m-amt" inputmode="decimal" value="'+(a&&accBalance(a.id)!=null?esc(cStr(accBalance(a.id))):'')+'" placeholder="Optional">'+
+  '<div class="note">From now on, payments and your own expenses with this method are added or taken off automatically.</div>';}
+function saveAcct(id,forAct){var name=((document.getElementById('m-in')||{}).value||'').trim(),raw=((document.getElementById('m-amt')||{}).value||'').trim();
+  if(!name){toast('Enter a name.');return false;}
+  var amt=raw===''?null:toC(raw);if(raw!==''&&!isFinite(amt)){toast('Enter the amount as a number.');return false;}
+  var dup=accounts().filter(function(x){return x.id!==id&&x.name.toLowerCase()===name.toLowerCase();})[0];if(dup){toast(dup.name+' already exists.');return false;}
+  var rec=id?(S.accounts||[]).filter(function(x){return x.id===id;})[0]:null;
+  if(!rec){rec={id:id||uid(),name:name,ts:id==='cash'?0:Date.now()};S.accounts.push(rec);}
+  rec.name=name;
+  var cur=accBalance(rec.id);
+  if(amt!=null&&amt!==cur){rec.base=amt;rec.baseAt=Date.now();}
+  if(forAct==='pvia'&&payForm)payForm.via=rec.id;else if(forAct==='dvia'&&draft){draft.via=rec.id;saveDraft();}else if(forAct==='ivia'&&payForm)payForm.via=rec.id;
+  commit();toast(id?'Saved':name+' added');}
+
 function saveExpense(){
   var t=draftTxn(),err='';
   if(!(t.amount>0))err='Enter an amount.';
@@ -689,6 +747,7 @@ function saveExpense(){
   else if(draft.mode==='shares'){var W=0,bad=false;for(var k2 in t.split.parts){var v=t.split.parts[k2];if(!(v>=0)||!isFinite(v))bad=true;W+=v;}if(bad||!(W>0))err='Shares must be positive numbers.';}
   if(err){toast(err);return;}
   var rec={id:draft.id||uid(),type:'expense',tracker:draft.tracker,desc:draft.desc.trim(),cat:draft.cat||'',amount:t.amount,date:draft.date||today(),payer:draft.payer,split:t.split,settled:{}};
+  if(draft.payer==='me'&&draft.via){rec.via=draft.via;rememberVia(draft.via);}
   debtors(t).forEach(function(d){if(d.paid)rec.settled[d.id]=draft.settled[d.id];});
   var i=draft.id?S.txns.findIndex(function(x){return x.id===draft.id;}):-1;
   if(i>=0){rec.ts=S.txns[i].ts;rec.u=S.txns[i].u;S.txns[i]=rec;}else{rec.ts=Date.now();S.txns.push(rec);}
@@ -711,7 +770,7 @@ root.addEventListener('click',function(e){
   case 'xlsx':exportTracker(id);break;
   case 'opent':var t=txById(id);if(!t)break;
     if(t.type==='expense'){draft=fromTxn(t);go('edit-'+id);}
-    else if(friend(t.friend))openPay({fid:t.friend,tid:t.tracker,dir:t.dir,amount:cStr(t.amount),date:t.date,note:t.note||'',editId:t.id},'Edit payment','Save changes');
+    else if(friend(t.friend))openPay({fid:t.friend,tid:t.tracker,dir:t.dir,amount:cStr(t.amount),date:t.date,note:t.note||'',via:t.via||'',editId:t.id},'Edit payment','Save changes');
     else ask('Payment of '+fmt(t.amount),'','Delete payment',function(){S.txns=S.txns.filter(function(x){return x.id!==id;});commit();},true);
     break;
   case 'cat':draft.cat=draft.cat===el.dataset.c?'':el.dataset.c;saveDraft();var cc=document.getElementById('catchips');if(cc)cc.innerHTML=catChips();break;
@@ -742,13 +801,21 @@ root.addEventListener('click',function(e){
   case 'settleall':f=friend(P.f);b=balances(null)[f.id];if(!b)break;
     var lt=latestTrackers()[0]||S.trackers[0];if(!lt)break;
     openPay({fid:f.id,tid:lt.id,dir:b>0?'in':'out',amount:cStr(Math.abs(b)),date:today(),note:'',scope:'all'},'Settle with '+f.name,'Save payment');break;
-  case 'payopen':b=balances(P.t)[P.f]||0;payForm={dir:b<0?'out':'in',amount:'',date:today(),note:''};render();break;
+  case 'payopen':b=balances(P.t)[P.f]||0;payForm={dir:b<0?'out':'in',amount:'',date:today(),note:'',via:lastVia()};render();break;
   case 'pdir':payForm.dir=el.dataset.d;render();break;
+  case 'pvia':case 'ivia':if(payForm){payForm.via=payForm.via===id?'':id;render();}break;
+  case 'dvia':if(draft){draft.via=draft.via===id?'':id;saveDraft();rp();}break;
+  case 'addacct':var forA=el.dataset.for||'',back=null;
+    if(modal&&modal.pay){var km=modal;back=function(){modal=km;};}
+    modal={title:'New payment method',body:acctForm(null),ok:'Add',back:back,fn:function(){if(saveAcct(null,forA)===false)return false;if(back)setTimeout(function(){back();render();},0);}};render();break;
+  case 'editacct':var ac=account(id);if(!ac)break;
+    modal={title:ac.name,body:acctForm(ac)+(ac.id==='cash'||ac.virtual?'':'<div class="btns"><button class="btn sm danger" data-act="delacct" data-id="'+ac.id+'">Remove this method</button></div>'),ok:'Save',fn:function(){return saveAcct(ac.id,'');}};render();break;
+  case 'delacct':var da=account(id);modal=null;ask('Remove '+da.name+'?','Payments already recorded with it keep their amounts but no longer count towards Your money.','Remove',function(){S.accounts=S.accounts.filter(function(x){return x.id!==id;});commit();},true);break;
   case 'ptr':if(payForm){payForm.tid=id;render();}break;
   case 'pdel':var pid=payForm&&payForm.editId;if(!pid)break;payForm=null;ask('Delete this payment?','This can’t be undone.','Delete',function(){S.txns=S.txns.filter(function(x){return x.id!==pid;});commit();toast('Payment deleted');},true);break;
   case 'pcancel':payForm=null;render();break;
   case 'psave':var amt=toC(payForm.amount);if(!(amt>0)){toast('Enter an amount.');break;}
-    payment(P.f,P.t,payForm.dir,amt,payForm.date,payForm.note.trim());payForm=null;commit();toast('Payment saved');render();break;
+    rememberVia(payForm.via);payment(P.f,P.t,payForm.dir,amt,payForm.date,payForm.note.trim(),payForm.via);payForm=null;commit();toast('Payment saved');render();break;
   case 'copy':f=friend(P.f);copy(view==='tfriend'?reminderT(f,P.t):reminderAll(f),'Reminder copied');break;
   case 'rename':f=friend(P.f);prompt2('Rename friend',f.name,'Save',function(v){f.name=v;commit();});break;
   case 'delf':f=friend(P.f);ask('Remove '+f.name+'?','','Remove',function(){S.friends=S.friends.filter(function(x){return x.id!==f.id;});commit();go('friends');},true);break;
@@ -756,11 +823,12 @@ root.addEventListener('click',function(e){
   case 'backupfile':saveBackupFile();break;
   case 'restore':var rd=readBackup((document.getElementById('restore')||{}).value||'');if(!rd){toast('That doesn’t look like a backup.');break;}askRestore(rd);break;
   case 'erase':ask('Erase everything?','All trackers, friends and transactions on this device will be deleted. This can’t be undone.','Erase',function(){S=blank();clearDraft();snap();commit();go('home');},true);break;
-  case 'mclose':if(modal&&modal.pay)payForm=null;modal=null;render();break;
+  case 'mclose':if(modal&&modal.back){var bk=modal.back;modal=null;bk();render();break;}if(modal&&modal.pay)payForm=null;modal=null;render();break;
   case 'mok':var mm=modal,fn=mm&&mm.fn;modal=null;if(fn&&fn()===false)modal=mm;render();break;
   }
 });
-function rp(){var p=document.getElementById('payerpick');if(p)p.innerHTML=payerChips();var q=document.getElementById('splitpick');if(q)q.innerHTML=splitChips();}
+function viaPick(){if(!draft||draft.payer!=='me')return '';if(draft.via==null)draft.via=lastVia();return '<div class="sl" style="margin-top:12px">Paid with</div><div class="chips scroll">'+viaChips(draft.via,'dvia')+'</div>';}
+function rp(){var vp=document.getElementById('viapick');if(vp)vp.innerHTML=viaPick();var p=document.getElementById('payerpick');if(p)p.innerHTML=payerChips();var q=document.getElementById('splitpick');if(q)q.innerHTML=splitChips();}
 function rs(){var s=document.getElementById('splitbox');if(s){s.innerHTML=splitbox();updateSplitInfo();}}
 root.addEventListener('input',function(e){var t=e.target,f=t.dataset.f;if(!f)return;
   if(draft&&(f==='desc'||f==='date')){draft[f]=t.value;saveDraft();}
@@ -782,7 +850,7 @@ root.addEventListener('keydown',function(e){if(e.key!=='Enter')return;
 
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=4,updReady=false,swReg=null;
+var APP_VERSION=5,updReady=false,swReg=null;
 function busy(){return view==='add'||view==='edit'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;
