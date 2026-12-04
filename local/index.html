@@ -631,6 +631,33 @@ function addFriend(name){name=name.trim().replace(/\s+/g,' ');if(!name)return nu
 function latestTrackers(){var last={};
   S.txns.forEach(function(t){var k=(t.date||'')+'|'+('000000000000000'+(t.ts||0)).slice(-15);if(!last[t.tracker]||k>last[t.tracker])last[t.tracker]=k;});
   return S.trackers.filter(function(t){return !t.archived;}).sort(function(a,b){var x=last[a.id]||'',y=last[b.id]||'';return x<y?1:x>y?-1:(b.ts||0)-(a.ts||0);});}
+/* settle-up plan for an overall payment: the payment settles trackers oldest-used first and whatever is left goes
+   to the chosen tracker. When it covers the whole overall balance, trackers pointing the other way are balanced off too.
+   Returns [{tid, dir, amount, before}] — one payment per tracker. */
+function planPay(p){
+  var amt=toC(p.amount);if(!(amt>0)||!tracker(p.tid))return [];
+  var sign=p.dir==='in'?1:-1,last={},b={},eff={},order=[];
+  S.txns.forEach(function(t){var k=(t.date||'')+'|'+('000000000000000'+(t.ts||0)).slice(-15);if(!last[t.tracker]||k>last[t.tracker])last[t.tracker]=k;});
+  S.trackers.forEach(function(t){var x=balances(t.id)[p.fid]||0;b[t.id]=x;if(x)order.push(t);});
+  order.sort(function(a,c){var x=last[a.id]||'',y=last[c.id]||'';return x<y?-1:x>y?1:(a.ts||0)-(c.ts||0);});
+  var pool=amt,overall=balances(null)[p.fid]||0;
+  /* only when paying the whole overall balance (or more): balance off trackers that point the other way,
+     so every tracker ends at zero. A part payment just pays the oldest debts. */
+  if(sign*overall>0&&amt>=Math.abs(overall))order.forEach(function(t){var x=b[t.id];if(sign*x<0){eff[t.id]=-x;pool+=Math.abs(x);}});
+  order.forEach(function(t){if(t.id===p.tid||pool<=0)return;var x=b[t.id];if(sign*x<=0)return;var take=Math.min(Math.abs(x),pool);eff[t.id]=(eff[t.id]||0)-sign*take;pool-=take;});
+  if(pool>0)eff[p.tid]=(eff[p.tid]||0)-sign*pool;
+  var ids=order.map(function(t){return t.id;});if(eff[p.tid]&&ids.indexOf(p.tid)<0)ids.push(p.tid);
+  return ids.filter(function(id){return eff[id];}).map(function(id){return{tid:id,dir:eff[id]<0?'in':'out',amount:Math.abs(eff[id]),before:b[id]||0,after:(b[id]||0)+eff[id]};});
+}
+function planHtml(){var p=payForm;if(!p||p.editId||p.scope!=='all')return '';var plan=planPay(p),f=friend(p.fid);
+  if(!plan.length)return '<div class="note">Enter an amount to see how it’s split between trackers.</div>';
+  var h='<div class="sl" style="margin-top:12px">This records</div>';
+  plan.forEach(function(x){var t=tracker(x.tid);
+    var what=x.dir===p.dir?(x.dir==='in'?f.name+' paid you':'You paid '+f.name):(x.dir==='in'?f.name+' paid you':'You paid '+f.name)+' (balanced against other trackers)';
+    var res=!x.after?'<span class="pos">settled</span>':(x.after>0?'still owes you '+fmt(x.after):'you then owe '+fmt(x.after));
+    h+='<div class="prow"><span class="grow"><span class="t">'+esc(t?t.name:'')+'</span><span class="s">'+esc(what)+' · '+res+'</span></span><span class="amt">'+fmt(x.amount)+'</span></div>';});
+  return h;}
+function refreshPlan(){var el=document.getElementById('payplan');if(el)el.innerHTML=planHtml();}
 /* the payment dialog: settle up (prefilled, editable) or edit a saved payment */
 function openPay(p,title,ok){payForm=p;p.modal=true;modal={title:title,pay:true,bodyFn:payBody,ok:ok,fn:savePay};render();}
 function payBody(){var p=payForm;if(!p)return '';var f=friend(p.fid);if(!f)return '';
@@ -638,15 +665,19 @@ function payBody(){var p=payForm;if(!p)return '';var f=friend(p.fid);if(!f)retur
   var all=balances(null)[p.fid]||0,inT=balances(p.tid)[p.fid]||0;
   var h='<div class="seg"><button class="'+(p.dir==='in'?'on':'')+'" data-act="pdir" data-d="in">'+esc(f.name)+' paid me</button><button class="'+(p.dir==='out'?'on':'')+'" data-act="pdir" data-d="out">I paid '+esc(f.name)+'</button></div>';
   h+='<div class="two"><div><label class="f">Amount</label><input data-f="pamount" inputmode="decimal" value="'+esc(p.amount)+'"></div><div><label class="f">Date</label><input type="date" data-f="pdate" value="'+esc(p.date)+'"></div></div>';
-  h+='<label class="f">Recorded in tracker</label><div class="chips scroll">'+trs.map(function(t){return '<button class="chip'+(t.id===p.tid?' on':'')+'" data-act="ptr" data-id="'+t.id+'">'+esc(t.name)+'</button>';}).join('')+'</div>';
+  h+='<label class="f">'+(p.scope==='all'&&!p.editId?'Anything left over goes to':'Recorded in tracker')+'</label><div class="chips scroll">'+trs.map(function(t){return '<button class="chip'+(t.id===p.tid?' on':'')+'" data-act="ptr" data-id="'+t.id+'">'+esc(t.name)+'</button>';}).join('')+'</div>';
   h+='<label class="f">Note (optional)</label><input data-f="pnote" placeholder="e.g. cash, JazzCash" value="'+esc(p.note)+'">';
-  if(!p.editId)h+='<div class="note">'+(p.scope==='all'?'Overall, ':'In '+esc((cur||{}).name||'this tracker')+', ')+esc(f.name)+' '+((p.scope==='all'?all:inT)>0?'owes you '+fmt(p.scope==='all'?all:inT):(p.scope==='all'?all:inT)<0?'is owed '+fmt(p.scope==='all'?all:inT):'is settled')+'. Change the amount for a part payment.</div>';
+  if(p.scope==='all'&&!p.editId)h+='<div id="payplan">'+planHtml()+'</div>';
+  if(!p.editId)h+='<div class="note">'+(p.scope==='all'?'Overall, ':'In '+esc((cur||{}).name||'this tracker')+', ')+esc(f.name)+' '+((p.scope==='all'?all:inT)>0?'owes you '+fmt(p.scope==='all'?all:inT):(p.scope==='all'?all:inT)<0?'is owed '+fmt(p.scope==='all'?all:inT):'is settled')+'. '+(p.scope==='all'?'Older trackers are settled first; a smaller amount pays off the oldest debts, anything extra goes to the tracker above.':'Change the amount for a part payment.')+'</div>';
   else h+='<div class="btns"><button class="btn sm danger" data-act="pdel">Delete payment</button></div>';
   return h;}
 function savePay(){var p=payForm,amt=toC(p.amount);
   if(!(amt>0)){toast('Enter an amount.');return false;}
   if(!tracker(p.tid)){toast('Pick a tracker.');return false;}
   if(p.editId){var t=txById(p.editId);if(t){t.dir=p.dir;t.amount=amt;t.date=p.date||today();t.note=(p.note||'').trim();t.tracker=p.tid;}}
+  else if(p.scope==='all'){var plan=planPay(p);if(!plan.length){toast('Enter an amount.');return false;}
+    plan.forEach(function(x){payment(p.fid,x.tid,x.dir,x.amount,p.date,((p.note||'').trim()+(x.dir!==p.dir?((p.note||'').trim()?' · ':'')+'balanced against other trackers':'')));});
+    payForm=null;commit();toast(plan.length>1?'Payment saved across '+plan.length+' trackers':'Payment saved');return;}
   else payment(p.fid,p.tid,p.dir,amt,p.date,(p.note||'').trim());
   payForm=null;commit();toast(p.editId?'Payment updated':'Payment saved');}
 function payment(fid,tid,dir,amount,date,note){S.txns.push({id:uid(),type:'payment',tracker:tid,friend:fid,dir:dir,amount:amount,date:date||today(),ts:Date.now(),note:note||''});}
@@ -736,7 +767,7 @@ root.addEventListener('input',function(e){var t=e.target,f=t.dataset.f;if(!f)ret
   else if(draft&&f==='amount'){draft.amount=t.value;saveDraft();updateSplitInfo();}
   else if(draft&&f==='q'){draft.q=t.value;saveDraft();rp();}
   else if(draft&&f==='val'){draft.vals[t.dataset.id]=t.value;if(!draft.fixed)draft.fixed={};if(t.value.trim()!=='')draft.fixed[t.dataset.id]=true;else delete draft.fixed[t.dataset.id];saveDraft();updateSplitInfo();}
-  else if(payForm&&f==='pamount')payForm.amount=t.value;
+  else if(payForm&&f==='pamount'){payForm.amount=t.value;if(payForm.modal)refreshPlan();}
   else if(payForm&&f==='pdate')payForm.date=t.value;
   else if(payForm&&f==='pnote')payForm.note=t.value;
 });
@@ -751,7 +782,7 @@ root.addEventListener('keydown',function(e){if(e.key!=='Enter')return;
 
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=3,updReady=false,swReg=null;
+var APP_VERSION=4,updReady=false,swReg=null;
 function busy(){return view==='add'||view==='edit'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;
