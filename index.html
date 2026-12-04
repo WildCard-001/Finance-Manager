@@ -445,7 +445,7 @@ function render(){
   var cur=(view==='friends'||view==='friend')?'friends':view==='settings'?'settings':view==='me'?'me':'home';
   var tabs=[['home','▤','Trackers'],['me','◔','My spending'],['friends','☺','Friends'],['settings','⚙','Settings']];
   if(!formView)h+='<nav><div class="in">'+tabs.map(function(t){return '<a href="#'+t[0]+'" class="'+(cur===t[0]?'on':'')+'"><span class="i">'+t[1]+'</span>'+t[2]+'</a>';}).join('')+'</div></nav>';
-  if(modal)h+='<div class="modal" data-act="mclose"><div class="card" data-stop="1"><h3>'+esc(modal.title)+'</h3>'+(modal.body||'')+
+  if(modal)h+='<div class="modal" data-act="mclose"><div class="card" data-stop="1"><h3>'+esc(modal.title)+'</h3>'+(modal.bodyFn?modal.bodyFn():(modal.body||''))+
     '<div class="btns"><button class="btn" data-act="mclose">'+(modal.ok?'Cancel':'Close')+'</button>'+(modal.ok?'<button class="btn '+(modal.danger?'danger':'pri')+'" data-act="mok">'+esc(modal.ok)+'</button>':'')+'</div></div></div>';
   root.innerHTML=h;
   if(view==='add'||view==='edit')updateSplitInfo();
@@ -629,7 +629,7 @@ function histRow(t,fid,showTracker){var e=effect(t,fid),sub,tg=showTracker&&trac
 function vFriend(){
   var f=friend(P.f),bal=balances(null)[f.id];
   var h='<button class="back" data-act="go" data-h="friends">‹ Friends</button>'+hero(f,bal,'all trackers');
-  if(bal)h+='<div class="btns"><button class="btn pri" data-act="settleall">Settle everything</button></div>';
+  if(bal)h+='<div class="btns"><button class="btn pri" data-act="settleall">Settle up…</button></div>';
   h+='</div>';
   var inT={};S.txns.forEach(function(t){if(involves(t,f.id))inT[t.tracker]=1;});var rows=S.trackers.filter(function(tr){return inT[tr.id];});
   h+='<h2>By tracker</h2>';
@@ -644,7 +644,7 @@ function vTFriend(){
   var h='<button class="back" data-act="go" data-h="t-'+tr.id+'">‹ '+esc(tr.name)+'</button>'+hero(f,bal,tr.name);
   if(bal)h+='<div class="btns"><button class="btn pri" data-act="settle">'+(bal>0?'Mark '+esc(fmt(bal))+' as paid':'I paid '+esc(fmt(bal)))+'</button></div>';
   h+='<div class="btns"><button class="btn sm" data-act="payopen">Record partial payment</button><button class="btn sm" data-act="go" data-h="f-'+f.id+'">All trackers</button></div></div>';
-  if(payForm){
+  if(payForm&&!payForm.modal){
     h+='<h2>Record payment</h2><div class="card"><div class="seg"><button class="'+(payForm.dir==='in'?'on':'')+'" data-act="pdir" data-d="in">'+esc(f.name)+' paid me</button><button class="'+(payForm.dir==='out'?'on':'')+'" data-act="pdir" data-d="out">I paid '+esc(f.name)+'</button></div>';
     h+='<div class="two"><div><label class="f">Amount</label><input data-f="pamount" inputmode="decimal" value="'+esc(payForm.amount)+'"></div><div><label class="f">Date</label><input type="date" data-f="pdate" value="'+esc(payForm.date)+'"></div></div>';
     h+='<label class="f">Note (optional)</label><input data-f="pnote" placeholder="e.g. cash, JazzCash" value="'+esc(payForm.note)+'">';
@@ -814,6 +814,28 @@ function prompt2(title,val,ok,fn,ph){modal={title:title,body:'<input id="m-in" v
 function addFriend(name){name=name.trim().replace(/\s+/g,' ');if(!name)return null;
   var ex=S.friends.filter(function(f){return f.name.toLowerCase()===name.toLowerCase();})[0];if(ex)return ex;
   var f={id:uid(),name:name};S.friends.push(f);return f;}
+/* active trackers, most recently used first (latest entry date, then latest added) */
+function latestTrackers(){var last={};
+  S.txns.forEach(function(t){var k=(t.date||'')+'|'+('000000000000000'+(t.ts||0)).slice(-15);if(!last[t.tracker]||k>last[t.tracker])last[t.tracker]=k;});
+  return S.trackers.filter(function(t){return !t.archived;}).sort(function(a,b){var x=last[a.id]||'',y=last[b.id]||'';return x<y?1:x>y?-1:(b.ts||0)-(a.ts||0);});}
+/* the payment dialog: settle up (prefilled, editable) or edit a saved payment */
+function openPay(p,title,ok){payForm=p;p.modal=true;modal={title:title,pay:true,bodyFn:payBody,ok:ok,fn:savePay};render();}
+function payBody(){var p=payForm;if(!p)return '';var f=friend(p.fid);if(!f)return '';
+  var trs=latestTrackers(),cur=tracker(p.tid);if(cur&&trs.indexOf(cur)<0)trs.push(cur);
+  var all=balances(null)[p.fid]||0,inT=balances(p.tid)[p.fid]||0;
+  var h='<div class="seg"><button class="'+(p.dir==='in'?'on':'')+'" data-act="pdir" data-d="in">'+esc(f.name)+' paid me</button><button class="'+(p.dir==='out'?'on':'')+'" data-act="pdir" data-d="out">I paid '+esc(f.name)+'</button></div>';
+  h+='<div class="two"><div><label class="f">Amount</label><input data-f="pamount" inputmode="decimal" value="'+esc(p.amount)+'"></div><div><label class="f">Date</label><input type="date" data-f="pdate" value="'+esc(p.date)+'"></div></div>';
+  h+='<label class="f">Recorded in tracker</label><div class="chips scroll">'+trs.map(function(t){return '<button class="chip'+(t.id===p.tid?' on':'')+'" data-act="ptr" data-id="'+t.id+'">'+esc(t.name)+'</button>';}).join('')+'</div>';
+  h+='<label class="f">Note (optional)</label><input data-f="pnote" placeholder="e.g. cash, JazzCash" value="'+esc(p.note)+'">';
+  if(!p.editId)h+='<div class="note">'+(p.scope==='all'?'Overall, ':'In '+esc((cur||{}).name||'this tracker')+', ')+esc(f.name)+' '+((p.scope==='all'?all:inT)>0?'owes you '+fmt(p.scope==='all'?all:inT):(p.scope==='all'?all:inT)<0?'is owed '+fmt(p.scope==='all'?all:inT):'is settled')+'. Change the amount for a part payment.</div>';
+  else h+='<div class="btns"><button class="btn sm danger" data-act="pdel">Delete payment</button></div>';
+  return h;}
+function savePay(){var p=payForm,amt=toC(p.amount);
+  if(!(amt>0)){toast('Enter an amount.');return false;}
+  if(!tracker(p.tid)){toast('Pick a tracker.');return false;}
+  if(p.editId){var t=txById(p.editId);if(t){t.dir=p.dir;t.amount=amt;t.date=p.date||today();t.note=(p.note||'').trim();t.tracker=p.tid;}}
+  else payment(p.fid,p.tid,p.dir,amt,p.date,(p.note||'').trim());
+  payForm=null;commit();toast(p.editId?'Payment updated':'Payment saved');}
 function payment(fid,tid,dir,amount,date,note){S.txns.push({id:uid(),type:'payment',tracker:tid,friend:fid,dir:dir,amount:amount,date:date||today(),ts:Date.now(),note:note||''});}
 function saveExpense(){
   var t=draftTxn(),err='';
@@ -845,7 +867,8 @@ root.addEventListener('click',function(e){
   case 'xlsx':exportTracker(id);break;
   case 'opent':var t=txById(id);if(!t)break;
     if(t.type==='expense'){draft=fromTxn(t);go('edit-'+id);}
-    else ask('Payment of '+fmt(t.amount),esc(t.dir==='in'?nameOf(t.friend)+' paid you':'You paid '+nameOf(t.friend))+' on '+dfmt(t.date)+(tracker(t.tracker)?' · '+esc(tracker(t.tracker).name):'')+'.','Delete payment',function(){S.txns=S.txns.filter(function(x){return x.id!==id;});commit();},true);
+    else if(friend(t.friend))openPay({fid:t.friend,tid:t.tracker,dir:t.dir,amount:cStr(t.amount),date:t.date,note:t.note||'',editId:t.id},'Edit payment','Save changes');
+    else ask('Payment of '+fmt(t.amount),'','Delete payment',function(){S.txns=S.txns.filter(function(x){return x.id!==id;});commit();},true);
     break;
   case 'cat':draft.cat=draft.cat===el.dataset.c?'':el.dataset.c;saveDraft();var cc=document.getElementById('catchips');if(cc)cc.innerHTML=catChips();break;
   case 'mmonth':meMonth=el.dataset.m;render();break;
@@ -871,12 +894,14 @@ root.addEventListener('click',function(e){
   case 'deltx':var tid=draft.tracker;ask('Delete this expense?','This can’t be undone.','Delete',function(){S.txns=S.txns.filter(function(x){return x.id!==id;});clearDraft();commit();go('ta-'+tid);},true);break;
   case 'addf':var inp=document.getElementById('nf');if(inp&&inp.value.trim()){f=addFriend(inp.value);commit();toast(f.name+' added');render();}break;
   case 'settle':f=friend(P.f);tr=tracker(P.t);b=balances(tr.id)[f.id];if(!b)break;
-    ask(b>0?'Mark as paid?':'Record that you paid?',esc(b>0?f.name+' paid you '+fmt(b):'You paid '+f.name+' '+fmt(b))+' for '+esc(tr.name)+'. Their balance here goes to zero.','Confirm',function(){payment(f.id,tr.id,b>0?'in':'out',Math.abs(b));commit();toast('Settled with '+f.name);});break;
-  case 'settleall':f=friend(P.f);var bt=S.trackers.map(function(x){return[x,balances(x.id)[f.id]];}).filter(function(p){return p[1];});
-    var net=bt.reduce(function(s,p){return s+p[1];},0);
-    ask('Settle everything with '+f.name+'?',bt.map(function(p){return esc(p[0].name)+': '+(p[1]>0?'they pay ':'you pay ')+fmt(p[1]);}).join('<br>')+'<br><br>Net: '+(net>0?esc(f.name)+' pays you ':net<0?'you pay '+esc(f.name)+' ':'nothing to pay ')+(net?fmt(net):'')+'. Every tracker goes to zero.','Settle all',function(){bt.forEach(function(p){payment(f.id,p[0].id,p[1]>0?'in':'out',Math.abs(p[1]),today(),'Settled everything');});commit();toast('All settled with '+f.name);});break;
+    openPay({fid:f.id,tid:tr.id,dir:b>0?'in':'out',amount:cStr(Math.abs(b)),date:today(),note:'',scope:'tracker'},(b>0?f.name+' paid you':'You paid '+f.name),'Save payment');break;
+  case 'settleall':f=friend(P.f);b=balances(null)[f.id];if(!b)break;
+    var lt=latestTrackers()[0]||S.trackers[0];if(!lt)break;
+    openPay({fid:f.id,tid:lt.id,dir:b>0?'in':'out',amount:cStr(Math.abs(b)),date:today(),note:'',scope:'all'},'Settle with '+f.name,'Save payment');break;
   case 'payopen':b=balances(P.t)[P.f]||0;payForm={dir:b<0?'out':'in',amount:'',date:today(),note:''};render();break;
   case 'pdir':payForm.dir=el.dataset.d;render();break;
+  case 'ptr':if(payForm){payForm.tid=id;render();}break;
+  case 'pdel':var pid=payForm&&payForm.editId;if(!pid)break;payForm=null;ask('Delete this payment?','This can’t be undone.','Delete',function(){S.txns=S.txns.filter(function(x){return x.id!==pid;});commit();toast('Payment deleted');},true);break;
   case 'pcancel':payForm=null;render();break;
   case 'psave':var amt=toC(payForm.amount);if(!(amt>0)){toast('Enter an amount.');break;}
     payment(P.f,P.t,payForm.dir,amt,payForm.date,payForm.note.trim());payForm=null;commit();toast('Payment saved');render();break;
@@ -900,8 +925,8 @@ root.addEventListener('click',function(e){
   case 'syncnow':runSync().then(function(){toast(cs.err?cs.err:cs.offline?'You’re offline — will sync later':'Synced');});break;
   case 'sendtext':sendText();break;
   case 'mergetext':mergeReport(mergeIn((document.getElementById('synctext')||{}).value||''));break;
-  case 'mclose':modal=null;render();break;
-  case 'mok':var fn=modal&&modal.fn;modal=null;if(fn)fn();render();break;
+  case 'mclose':if(modal&&modal.pay)payForm=null;modal=null;render();break;
+  case 'mok':var mm=modal,fn=mm&&mm.fn;modal=null;if(fn&&fn()===false)modal=mm;render();break;
   }
 });
 function rp(){var p=document.getElementById('payerpick');if(p)p.innerHTML=payerChips();var q=document.getElementById('splitpick');if(q)q.innerHTML=splitChips();}
@@ -926,7 +951,7 @@ root.addEventListener('keydown',function(e){if(e.key!=='Enter')return;
 
 enter();render();
 /* ---------- automatic app updates ---------- */
-var APP_VERSION=7,updReady=false,swReg=null;
+var APP_VERSION=8,updReady=false,swReg=null;
 function busy(){return view==='add'||view==='edit'||!!modal||!!payForm;}
 var updTarget=0;
 function applyUpdate(target){updTarget=target||updTarget;
